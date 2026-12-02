@@ -318,8 +318,7 @@ async function openSettings() {
       ${opt("none", "Aucune", c.cancel_default)}${opt("occupied", "Quand la maison est occupée", c.cancel_default)}${opt("empty", "Quand la maison est vide", c.cancel_default)}
     </select></label>
     <h4>Notifications à conserver</h4>
-    <label>Tags à conserver (un par ligne, <b>*</b> accepté)<textarea id="s-keep" rows="3" placeholder="batterie_*">${esc((c.keep_tags || []).join("
-"))}</textarea></label>
+    <label>Tags à conserver (un par ligne, <b>*</b> accepté)<textarea id="s-keep" rows="3" placeholder="batterie_*">${esc((c.keep_tags || []).join("\n"))}</textarea></label>
     <div class="muted">Une notification dont le tag correspond n'est jamais remplacée, n'expire pas, n'est pas annulée toute seule et reçoit un bouton « Fait » ; seule une action (« Fait », « Annuler » ou la suppression) la retire. Une alerte identique tant que la première est affichée est ignorée. Une automatisation peut aussi préciser <b>keep: true</b> ou <b>keep: false</b>.</div>
     <div class="actions">
       ${r.customized ? `<button class="btn-ghost" id="s-reset" type="button">Valeurs de l'application</button>` : ""}
