@@ -5,6 +5,7 @@ plus proches, personne précise), quand (mise en attente jusqu'au retour) et pou
 (remplacement par tag, annulation croisée, conditions d'annulation) la notification est envoyée.
 """
 import asyncio
+import fnmatch
 import json
 import logging
 import math
@@ -42,6 +43,7 @@ BASE_SETTINGS = {
     "extra_home_zones": [z.strip() for z in OPTIONS.get("extra_home_zones") or [] if z and z.strip()],
     "occupancy_entity": (OPTIONS.get("occupancy_entity") or "").strip(),
     "cancel_default": "none",
+    "keep_tags": ["batterie_*"],
 }
 CFG = dict(BASE_SETTINGS)
 THRESHOLD = CFG["proximity_threshold"]
@@ -157,6 +159,11 @@ def clean_settings(raw):
         if raw["cancel_default"] not in CANCEL_DEFAULTS:
             raise ValueError("annulation par défaut invalide")
         out["cancel_default"] = raw["cancel_default"]
+    if "keep_tags" in raw:
+        tags = raw["keep_tags"]
+        if isinstance(tags, str):
+            tags = re.split(r"[,\n]", tags)
+        out["keep_tags"] = [str(t).strip() for t in as_list(tags) if str(t).strip()]
     return out
 
 
@@ -205,7 +212,10 @@ class Hub:
     def _save(self):
         try:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
-            self.items = self.items[-HISTORY:]
+            # les notifications conservées encore actives ne sont jamais écartées par la limite de l'historique
+            kept = [i for i in self.items if i["active"] and i.get("keep")]
+            self.items = [i for i in self.items if i not in kept][-HISTORY:] + kept
+            self.items.sort(key=lambda i: i["created"])
             tmp = STATE_FILE.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.items, ensure_ascii=False))
             tmp.replace(STATE_FILE)
@@ -499,11 +509,25 @@ class Hub:
         ttl = data.get("ttl_minutes")
         life = float(ttl) * 60 if isinstance(ttl, (int, float)) and ttl > 0 else TTL_SECONDS
         now = time.time()
+        tag = str(data.get("tag") or f"nh_{iid}")
+        # « À conserver » : ni remplacée, ni expirée, ni annulée toute seule ; seule une action (bouton « Fait », annulation ou suppression) la retire.
+        if "keep" in data:
+            keep = str(data["keep"]).strip().lower() in ("true", "1", "yes", "oui")
+        else:
+            keep = any(fnmatch.fnmatchcase(tag, pat) for pat in CFG["keep_tags"])
+        if keep:
+            cancel = []
+            life = None
+            if not any(a["key"] == "fait" for a in actions):
+                actions.append({"key": "fait", "title": "Fait", "do": None, "uri": None, "event": None})
         return {
             "id": iid,
             "title": str(data.get("title") or "Home Assistant"),
             "message": str(data.get("message") or ""),
-            "tag": str(data.get("tag") or f"nh_{iid}"),
+            "tag": tag,
+            "keep": keep,
+            # tag envoyé au téléphone : unique pour une notification conservée, afin que la suivante ne la remplace pas à l'écran
+            "phone_tag": f"{tag}_{iid}" if keep else tag,
             "target": as_list(data.get("target")) or as_list(CFG["target"]) or ["present"],
             "hold": bool(data["hold_until_home"]) if "hold_until_home" in data else bool(CFG["hold_until_home"]),
             "fallback": data.get("fallback"),
@@ -514,7 +538,7 @@ class Hub:
             "note": "",
             "active": True,
             "created": now,
-            "expires": now + life,
+            "expires": now + life if life is not None else None,
             "sent_at": None,
             "recipients": [],
             "devices": [],
@@ -531,7 +555,9 @@ class Hub:
 
     def _payload(self, item):
         data = dict(item["data"])
-        data["tag"] = item["tag"]
+        data["tag"] = item.get("phone_tag") or item["tag"]
+        if item.get("keep"):
+            data.setdefault("sticky", "true")  # un appui n'efface pas la notification
         # Canal dédié en importance élevée : sans cela, MIUI et d'autres replient la notification et cachent ses boutons.
         data.setdefault("channel", "Centre de notifications")
         data.setdefault("importance", "high")
@@ -592,7 +618,7 @@ class Hub:
 
     async def _cancel(self, item, note, status):
         if item["status"] == "sent":
-            await self._clear_devices(item["devices"], item["tag"])
+            await self._clear_devices(item["devices"], item.get("phone_tag") or item["tag"])
         self._set(item, status=status, note=note, active=False)
         self._save()
         log.info("Notification %s (%s) : %s", item["id"], item["tag"], note)
@@ -603,15 +629,26 @@ class Hub:
             return None
         async with self.lock:
             item = self._build(data)
+            if item["keep"]:
+                same = next((o for o in self.items if o["active"] and o.get("keep") and o["tag"] == item["tag"]), None)
+                if same:
+                    # déjà affichée : on garde la première, sans nouvelle notification
+                    note = "Déjà affichée : la notification précédente est conservée"
+                    self._set(item, status="ignored", active=False, note=note)
+                    same.setdefault("history", []).append({"t": time.time(), "status": same["status"], "note": "Nouvelle alerte identique ignorée (notification conservée)"})
+                    self.items.append(item)
+                    self._save()
+                    log.info("Notification %s (%s) : %s", item["id"], item["tag"], note)
+                    return item
             if any(self.cond_true(c) for c in item["cancel_when"]):
                 self._set(item, status="ignored", active=False, note="Condition d'annulation déjà remplie")
             else:
                 await self._deliver(item)
             # une notification plus récente avec le même tag remplace l'ancienne
             for old in self.items:
-                if old["active"] and old["tag"] == item["tag"]:
+                if old["active"] and old["tag"] == item["tag"] and not old.get("keep"):
                     stale = [d for d in old["devices"] if d not in item["devices"]] if old["status"] == "sent" else []
-                    await self._clear_devices(stale, old["tag"])
+                    await self._clear_devices(stale, old.get("phone_tag") or old["tag"])
                     self._set(old, status="replaced", active=False, note="Remplacée par une notification plus récente")
             self.items.append(item)
             self._save()
@@ -633,7 +670,7 @@ class Hub:
         async with self.lock:
             changed = False
             for item in self.items:
-                if item["active"] and now > item["expires"]:
+                if item["active"] and item.get("expires") is not None and now > item["expires"]:
                     if item["status"] == "held":
                         self._set(item, status="expired", active=False, note="Expirée avant la fin de l'attente")
                     else:
@@ -688,7 +725,7 @@ class Hub:
             except HAError as err:
                 notes.append(f"événement : {err}")
         if item["status"] == "sent":
-            await self._clear_devices(item["devices"], item["tag"])
+            await self._clear_devices(item["devices"], item.get("phone_tag") or item["tag"])
         where = " (depuis l'interface)" if from_ui else ""
         self._set(item, status="handled", active=False, note=f"Action « {action['title']} » exécutée{where}" + (" ; erreurs : " + " ; ".join(notes) if notes else ""))
         self._save()
@@ -769,7 +806,7 @@ class Hub:
             out.append({**p, "devices": devices, "nearest": p["id"] in nearest})
         items = [
             {k: i[k] for k in ("id", "title", "message", "tag", "target", "hold", "status", "note", "active", "created", "sent_at", "recipients", "devices", "cancel_when")}
-            | {"history": i.get("history", []), "data": i.get("data", {}), "expires": i.get("expires")}
+            | {"history": i.get("history", []), "data": i.get("data", {}), "expires": i.get("expires"), "keep": bool(i.get("keep"))}
             | {"actions": [{"key": a["key"], "title": a["title"], "uri": a.get("uri")} for a in i["actions"]]}
             for i in reversed(self.items)
         ]

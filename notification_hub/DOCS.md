@@ -9,7 +9,7 @@ répond à ces trois questions pour toutes tes automatisations, avec l'applicati
   maison (avec un seuil de tolérance), ou tout le monde.
 - **Quand** : garder la notification **en attente** jusqu'au retour d'un occupant.
 - **Combien de temps** :
-  - une notification avec le même `tag` **remplace** la précédente ;
+  - une notification avec le même `tag` **remplace** la précédente, sauf si elle est **à conserver** (voir plus bas) ;
   - appuyer sur un bouton d'action sur un téléphone **efface** la notification sur tous les autres ;
   - des **conditions d'annulation** retirent la notification quand elles deviennent vraies (par exemple « la
     maison est de nouveau occupée »).
@@ -45,6 +45,7 @@ actions:
 | `actions` | Boutons : `title` (obligatoire), `key` (facultatif), `do` (actions HA à exécuter), ou `uri` (ouvre un lien). |
 | `cancel_when` | Conditions d'annulation (voir plus bas). |
 | `ttl_minutes` | Durée de suivi (défaut : option `ttl_hours`). |
+| `keep` | `true` : notification **à conserver** (voir plus bas) ; `false` : jamais, même si le tag figure dans les réglages. Sans ce champ, ce sont les tags des réglages qui décident. |
 | `data` | Données supplémentaires transmises à l'application compagnon (`image`, `channel`, `importance`, …). Par défaut : canal « Centre de notifications », `importance: high`, `priority: high`, `ttl: 0` (notification en bandeau avec ses boutons visibles). |
 
 ### Cibles
@@ -191,10 +192,23 @@ Valeurs utilisées quand une automatisation **ne précise pas** le champ (ce qu'
 | Présence | Zones comptées comme « maison » en plus de `zone.home`, et capteur d'occupation facultatif. |
 | Proximité | Seuil en mètres pour la cible « plus proches ». |
 | Annulation | Annulation par défaut si l'automatisation n'a pas de `cancel_when` : jamais, quand la maison est occupée, ou quand elle est vide. |
+| Notifications à conserver | Tags (un par ligne, `*` accepté) des notifications à conserver ; par défaut `batterie_*`. |
 
 Les réglages sont enregistrés par l'application et remplacent les options de l'onglet Configuration. Le bouton « Valeurs de
 l'application » les efface pour revenir à ces options. La fenêtre « Envoyer un test » reprend la cible et l'attente par
 défaut.
+
+## Notifications à conserver
+
+Pour les alertes qui ne doivent pas disparaître d'elles-mêmes (batterie faible, par exemple), une notification est **à
+conserver** quand son `tag` correspond à un motif des réglages (par défaut `batterie_*`) ou quand l'événement contient
+`keep: true`. Elle :
+
+- n'est jamais remplacée : le téléphone reçoit un tag unique, donc la suivante ne l'efface pas à l'écran ;
+- n'expire pas et ignore `cancel_when` (la batterie qui remonte ne la retire pas) ;
+- reçoit un bouton **Fait** (en plus des vôtres) et un appui sur la notification ne l'efface pas (`sticky`) ;
+- est retirée seulement par « Fait », « Annuler » ou la suppression dans l'interface (ou un événement `notification_hub_clear`) ;
+- n'est pas répétée : tant qu'une notification conservée de même tag est affichée, une nouvelle alerte identique est ignorée.
 
 ## Interface
 

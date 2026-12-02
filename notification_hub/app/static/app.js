@@ -88,6 +88,7 @@ function detailsHtml(n) {
   if (n.recipients.length) rows.push(["Destinataires", n.recipients.join(", ")]);
   if (n.devices.length) rows.push(["Appareils", n.devices.join(", ")]);
   rows.push(["Cible", targetLabel(n.target)]);
+  if (n.keep) rows.push(["Conservée", "jusqu'à une action (« Fait », annulation ou suppression)"]);
   if (n.expires) rows.push(["Suivie jusqu'à", fmtFull(n.expires)]);
   if (n.cancel_when.length) rows.push(["Annulée si", n.cancel_when.map(condLabel).join(" ; ")]);
   if (Object.keys(n.data || {}).length) rows.push(["Données", JSON.stringify(n.data)]);
@@ -116,6 +117,7 @@ function renderNotifs() {
       `tag : ${n.tag}`,
     ];
     if (n.hold) meta.push("attend le retour");
+    if (n.keep) meta.push("conservée jusqu'à une action");
     if (n.cancel_when.length) meta.push(`${n.cancel_when.length} condition(s) d'annulation`);
     const buttons = n.active && n.actions.length
       ? `<div class="card-foot">${n.actions.map((a) => a.uri
@@ -315,6 +317,10 @@ async function openSettings() {
     <label>Annulation par défaut<select id="s-cancel">
       ${opt("none", "Aucune", c.cancel_default)}${opt("occupied", "Quand la maison est occupée", c.cancel_default)}${opt("empty", "Quand la maison est vide", c.cancel_default)}
     </select></label>
+    <h4>Notifications à conserver</h4>
+    <label>Tags à conserver (un par ligne, <b>*</b> accepté)<textarea id="s-keep" rows="3" placeholder="batterie_*">${esc((c.keep_tags || []).join("
+"))}</textarea></label>
+    <div class="muted">Une notification dont le tag correspond n'est jamais remplacée, n'expire pas, n'est pas annulée toute seule et reçoit un bouton « Fait » ; seule une action (« Fait », « Annuler » ou la suppression) la retire. Une alerte identique tant que la première est affichée est ignorée. Une automatisation peut aussi préciser <b>keep: true</b> ou <b>keep: false</b>.</div>
     <div class="actions">
       ${r.customized ? `<button class="btn-ghost" id="s-reset" type="button">Valeurs de l'application</button>` : ""}
       <button class="btn-ghost" id="s-close" type="button">Fermer</button><button class="btn-primary" id="s-save" type="button">Enregistrer</button>
@@ -336,6 +342,7 @@ async function openSettings() {
         occupancy_entity: $("#s-occ").value.trim(),
         proximity_threshold: Number($("#s-th").value),
         cancel_default: $("#s-cancel").value,
+        keep_tags: $("#s-keep").value,
       }) });
       closeDialog();
       toast("Réglages enregistrés");
